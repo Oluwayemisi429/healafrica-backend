@@ -1,0 +1,421 @@
+{
+  "name": "HealAfrica: process registration",
+  "nodes": [
+    {
+      "id": "0a9661da-16f8-56c7-b218-2adc10f1b355",
+      "name": "Registration received",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -700,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ha-process-registration",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "300f2606-56cc-5bcb-9c87-a221a1c03e55",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE",
+          "name": "HealAfrica webhook key (X-N8N-Auth)"
+        }
+      }
+    },
+    {
+      "id": "267ed0fa-573b-5938-a83f-7fc425be868b",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -300,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "api_url",
+              "value": "https://YOUR-API-HOST",
+              "type": "string"
+            },
+            {
+              "id": "2",
+              "name": "ops_email",
+              "value": "ops@example.org",
+              "type": "string"
+            },
+            {
+              "id": "3",
+              "name": "from_email",
+              "value": "registrations@example.org",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true
+      }
+    },
+    {
+      "id": "ed60208c-61e2-5ca3-b431-ea34f47aa8d7",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -100,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Checks the HMAC signature the HealAfrica API puts on every call. Needs env NODE_FUNCTION_ALLOW_BUILTIN=crypto and HA_SHARED_SECRET.\nconst crypto = require('crypto');\nconst item = $input.first().json;\nconst headers = item.headers || {};\nconst body = item.body || {};\nconst ts = headers['x-ha-timestamp'];\nconst sig = headers['x-ha-signature'] || '';\nconst raw = JSON.stringify(body);   // the API sends compact JSON of ids and ASCII text, so this is byte for byte the same\nconst expected = crypto.createHmac('sha256', $env.HA_SHARED_SECRET).update(ts + '.' + raw).digest('hex');\nconst fresh = Math.abs(Date.now() / 1000 - Number(ts)) < 300;\nconst same = sig.length === expected.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));\nreturn [{ json: { valid: fresh && same, ...body } }];"
+      }
+    },
+    {
+      "id": "cccf90a4-2170-5854-ba64-318ce784f0cb",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        150,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "a",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "986df9cb-35d4-5370-8749-77b3ef63c628",
+      "name": "Stop: bad signature",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        400,
+        220
+      ],
+      "parameters": {
+        "errorMessage": "Rejected call: signature or timestamp invalid"
+      }
+    },
+    {
+      "id": "89fb31d9-0478-5825-b801-8bfabd8b2700",
+      "name": "Run AI assessment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        400,
+        -100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.api_url }}/internal/runs/{{ $json.run_id }}/assess",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE",
+          "name": "HealAfrica internal API key"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "86ffdb99-c4e7-52b1-8cbf-41dd5ec33be8",
+      "name": "Run matching",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        650,
+        -100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.api_url }}/internal/programmes/{{ $('Verify signature').first().json.programme_id }}/matches/run",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE",
+          "name": "HealAfrica internal API key"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "c35f5cfe-db00-5882-b1cf-c827ff9a8a0d",
+      "name": "Get notification details",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        -100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Config').first().json.api_url }}/internal/runs/{{ $('Verify signature').first().json.run_id }}/notification",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE",
+          "name": "HealAfrica internal API key"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "6369b0fa-a4b8-58ac-9ec4-a6c85f1e4319",
+      "name": "Send confirmation?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1150,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "b",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "3c1f86a7-1b27-52cc-8bda-f8d5ad693e44",
+      "name": "Send confirmation email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1400,
+        -200
+      ],
+      "parameters": {
+        "fromEmail": "={{ $('Config').first().json.from_email }}",
+        "toEmail": "={{ $json.email }}",
+        "subject": "={{ $json.language === 'fr' ? 'Votre inscription a bien été reçue' : 'We received your registration' }}",
+        "emailFormat": "text",
+        "text": "={{ $json.language === 'fr' ? 'Merci. Votre inscription (' + $json.reference + ') à ' + $json.programme + ' a bien été reçue. Nous vous contacterons.' : 'Thank you. We received your registration (' + $json.reference + ') for ' + $json.programme + '. We will be in touch.' }}",
+        "options": {}
+      },
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE",
+          "name": "HealAfrica SMTP"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "50229954-5c48-5710-9bf9-c62eccff6f6b",
+      "name": "Tell API the run failed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        650,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.api_url }}/internal/runs/{{ $('Verify signature').first().json.run_id }}/failed",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({error: ($json.error && $json.error.message) || \"workflow step failed\"}) }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE",
+          "name": "HealAfrica internal API key"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Registration received": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Run AI assessment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop: bad signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run AI assessment": {
+      "main": [
+        [
+          {
+            "node": "Run matching",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tell API the run failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run matching": {
+      "main": [
+        [
+          {
+            "node": "Get notification details",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tell API the run failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get notification details": {
+      "main": [
+        [
+          {
+            "node": "Send confirmation?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tell API the run failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send confirmation?": {
+      "main": [
+        [
+          {
+            "node": "Send confirmation email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": ""
+  },
+  "meta": {
+    "note": "Set Config values, create the two credentials, set env HA_SHARED_SECRET and NODE_FUNCTION_ALLOW_BUILTIN=crypto."
+  }
+}

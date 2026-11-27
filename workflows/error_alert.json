@@ -1,0 +1,103 @@
+{
+  "name": "HealAfrica: error alert",
+  "nodes": [
+    {
+      "id": "db7a9bdb-d2e6-53c2-8aa2-f74081f519d0",
+      "name": "Any workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        -300,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "267ed0fa-573b-5938-a83f-7fc425be868b",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -50,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "api_url",
+              "value": "https://YOUR-API-HOST",
+              "type": "string"
+            },
+            {
+              "id": "2",
+              "name": "ops_email",
+              "value": "ops@example.org",
+              "type": "string"
+            },
+            {
+              "id": "3",
+              "name": "from_email",
+              "value": "registrations@example.org",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true
+      }
+    },
+    {
+      "id": "bfe2b338-7f9b-5b93-bbc7-3737b183fee1",
+      "name": "Email the team",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        250,
+        0
+      ],
+      "parameters": {
+        "fromEmail": "={{ $('Config').first().json.from_email }}",
+        "toEmail": "={{ $('Config').first().json.ops_email }}",
+        "subject": "=HealAfrica automation failed: {{ $('Any workflow error').first().json.workflow.name }}",
+        "emailFormat": "text",
+        "text": "=Workflow: {{ $('Any workflow error').first().json.workflow.name }}\nStep: {{ $('Any workflow error').first().json.execution.lastNodeExecuted }}\nError: {{ $('Any workflow error').first().json.execution.error.message }}\nExecution: {{ $('Any workflow error').first().json.execution.url }}\n\nNo personal data is included in this message.",
+        "options": {}
+      },
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE",
+          "name": "HealAfrica SMTP"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Any workflow error": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Email the team",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
